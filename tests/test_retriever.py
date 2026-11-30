@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from haystack import Document
+from haystack.components.joiners import DocumentJoiner
 from haystack.document_stores.types import FilterPolicy
 
 from haystack_integrations.components.retrievers.sqlite_vec import SQLiteVecEmbeddingRetriever
@@ -57,6 +58,19 @@ class TestRun:
         retriever = SQLiteVecEmbeddingRetriever(document_store=document_store, top_k=5)
         out = retriever.run(query_embedding=[0.1, 0.2, 0.3, 0.4])
         assert out["documents"] == []
+
+    def test_order_survives_document_joiner(self, document_store: SQLiteVecDocumentStore):
+        # DocumentJoiner sorts by score, highest first, like other score-aware components.
+        document_store.write_documents(
+            [
+                Document(id="near", content="x", embedding=[1.0, 0.0, 0.0, 0.0]),
+                Document(id="far", content="y", embedding=[0.0, 1.0, 0.0, 0.0]),
+            ]
+        )
+        retriever = SQLiteVecEmbeddingRetriever(document_store=document_store, top_k=2)
+        retrieved = retriever.run(query_embedding=[1.0, 0.0, 0.0, 0.0])["documents"]
+        joined = DocumentJoiner().run(documents=[retrieved])["documents"]
+        assert [d.id for d in joined] == ["near", "far"]
 
     def test_invalid_runtime_top_k_raises(self, document_store: SQLiteVecDocumentStore):
         retriever = SQLiteVecEmbeddingRetriever(document_store=document_store)
@@ -145,6 +159,7 @@ class TestSerialization:
         assert restored.document_store.embedding_dim == 4
         assert restored.document_store.distance_metric == "l2"
         assert restored.document_store.count_documents() == 1
+        restored.document_store.close()
 
     def test_from_dict_without_filter_policy_defaults_to_replace(self, tmp_path: Path):
         # Pipelines serialized before filter_policy existed must still load.
@@ -156,3 +171,4 @@ class TestSerialization:
 
         restored = SQLiteVecEmbeddingRetriever.from_dict(d)
         assert restored.filter_policy == FilterPolicy.REPLACE
+        restored.document_store.close()

@@ -48,7 +48,11 @@ from .filters import _convert_filters_to_sqlite, _validate_filters
 
 logger = logging.getLogger(__name__)
 
-VALID_DISTANCE_METRICS = ("cosine", "l2", "dot")
+VALID_DISTANCE_METRICS = ("cosine", "l2", "l1")
+
+# vec0 can only pre-filter a KNN query by rowid from SQLite 3.38 on. On older
+# versions a filtered search would silently return fewer than top_k documents.
+_MIN_SQLITE_VERSION = (3, 38, 0)
 
 # SQLite caps the number of bound parameters per statement
 # (SQLITE_MAX_VARIABLE_NUMBER — 999 in older builds). Id lists are chunked
@@ -91,10 +95,12 @@ class SQLiteVecDocumentStore(DocumentStore):
     :param db_path: path to .db file (created if missing).
     :param embedding_dim: dimensionality of stored embeddings; must match the
         embedder used both at indexing time and query time.
-    :param distance_metric: 'cosine' (default), 'l2', or 'dot' — passed to vec0.
+    :param distance_metric: 'cosine' (default), 'l2', or 'l1' — passed to vec0.
     :param return_embedding: whether ``filter_documents`` and retrieval include
         each document's embedding. Off by default because reading vectors back
         makes large result sets noticeably slower.
+    :raises RuntimeError: if this Python's SQLite is older than 3.38 or cannot
+        load extensions.
     """
 
     def __init__(
@@ -105,6 +111,17 @@ class SQLiteVecDocumentStore(DocumentStore):
         *,
         return_embedding: bool = False,
     ) -> None:
+        if sqlite3.sqlite_version_info < _MIN_SQLITE_VERSION:
+            found, needed = (".".join(map(str, v)) for v in (sqlite3.sqlite_version_info, _MIN_SQLITE_VERSION))
+            msg = f"SQLiteVecDocumentStore needs SQLite {needed} or newer, but this Python uses SQLite {found}."
+            raise RuntimeError(msg)
+        if not hasattr(sqlite3.Connection, "enable_load_extension"):
+            msg = (
+                "This Python's sqlite3 module cannot load SQLite extensions, which sqlite-vec needs. "
+                "The python.org installer for macOS is built this way; "
+                "see https://alexgarcia.xyz/sqlite-vec/python.html for alternatives."
+            )
+            raise RuntimeError(msg)
         if distance_metric not in VALID_DISTANCE_METRICS:
             msg = f"distance_metric must be one of {VALID_DISTANCE_METRICS}, got {distance_metric!r}"
             raise ValueError(msg)
@@ -121,7 +138,12 @@ class SQLiteVecDocumentStore(DocumentStore):
         # from ``asyncio.to_thread`` worker threads by the ``*_async`` methods.
         # RLock so locked methods can call each other.
         self._lock = threading.RLock()
-        self._ensure_schema()
+        try:
+            self._ensure_schema()
+        except Exception:
+            # A failed constructor must not leave the connection open.
+            self.close()
+            raise
 
     # -- connection management ---------------------------------------------
 
@@ -156,8 +178,6 @@ class SQLiteVecDocumentStore(DocumentStore):
                 content   TEXT,
                 meta_json TEXT
             );
-            CREATE INDEX IF NOT EXISTS idx_documents_doc_id
-                ON documents(doc_id);
             """
         )
 
@@ -272,6 +292,11 @@ class SQLiteVecDocumentStore(DocumentStore):
         if not all(isinstance(d, Document) for d in documents):
             msg = "documents must be a list of Document instances"
             raise ValueError(msg)
+        if any(d.blob is not None or d.sparse_embedding is not None for d in documents):
+            logger.warning(
+                "Some documents have `blob` or `sparse_embedding` set. "
+                "SQLiteVecDocumentStore does not store these fields."
+            )
         packed_embeddings: list[bytes | None] = []
         for doc in documents:
             if doc.embedding is None:
@@ -403,7 +428,9 @@ class SQLiteVecDocumentStore(DocumentStore):
             predicate, filter_params = _convert_filters_to_sqlite(filters)
             sql += f" AND v.rowid IN (SELECT id FROM documents WHERE {predicate})"  # noqa: S608
             params.extend(filter_params)
-        sql += " ORDER BY v.distance"
+        # NULLS LAST: a document whose distance is undefined must not sort
+        # ahead of the real nearest neighbours.
+        sql += " ORDER BY v.distance NULLS LAST"
 
         logger.debug("SQL query: {query}\nParameters: {parameters}", query=sql, parameters=params)
         with self._lock:
@@ -411,9 +438,19 @@ class SQLiteVecDocumentStore(DocumentStore):
         out: list[Document] = []
         for doc_id, content, meta_json, embedding, distance in rows:
             doc = _row_to_document(doc_id, content, meta_json, embedding)
+            # Haystack scores are higher for closer documents, so the distance
+            # is converted: cosine distance to cosine similarity, and l2 / l1 to
+            # 1 / (1 + distance). The latter stays positive, so components that
+            # add scores up (DocumentJoiner in merge mode) never penalise a match.
             # sqlite-vec reports NULL distance when the metric is undefined
             # for the pair (e.g. cosine with a zero vector).
-            score = float(distance) if distance is not None else None
+            score: float | None
+            if distance is None:
+                score = None
+            elif self.distance_metric == "cosine":
+                score = 1.0 - float(distance)
+            else:
+                score = 1.0 / (1.0 + float(distance))
             out.append(dataclasses.replace(doc, score=score))
         return out
 
@@ -424,9 +461,15 @@ class SQLiteVecDocumentStore(DocumentStore):
     # loop's critical path.
 
     async def count_documents_async(self) -> int:
+        """Asynchronously returns the number of documents stored."""
         return await asyncio.to_thread(self.count_documents)
 
     async def filter_documents_async(self, filters: dict[str, Any] | None = None) -> list[Document]:
+        """
+        Asynchronously returns the documents that match the given Haystack filters.
+
+        Takes and returns the same as ``filter_documents``.
+        """
         return await asyncio.to_thread(self.filter_documents, filters)
 
     async def write_documents_async(
@@ -434,9 +477,19 @@ class SQLiteVecDocumentStore(DocumentStore):
         documents: list[Document],
         policy: DuplicatePolicy = DuplicatePolicy.NONE,
     ) -> int:
+        """
+        Asynchronously writes documents and their embeddings to the store.
+
+        Takes, returns and raises the same as ``write_documents``.
+        """
         return await asyncio.to_thread(self.write_documents, documents, policy)
 
     async def delete_documents_async(self, document_ids: list[str]) -> None:
+        """
+        Asynchronously deletes documents (and their vectors) by Haystack document id.
+
+        Takes the same as ``delete_documents``.
+        """
         await asyncio.to_thread(self.delete_documents, document_ids)
 
     async def _query_by_embedding_async(

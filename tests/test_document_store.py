@@ -2,12 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import logging
 import sqlite3
+import types
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 import sqlite_vec
 from haystack import Document
+from haystack.dataclasses import ByteStream, SparseEmbedding
 from haystack.document_stores.errors import DuplicateDocumentError
 from haystack.document_stores.types import DuplicatePolicy
 
@@ -25,13 +29,15 @@ class TestInit:
         assert store.embedding_dim == 768
         assert store.distance_metric == "cosine"
         assert store.db_path == str(tmp_path / "x.db")
+        store.close()
 
     def test_custom_args(self, tmp_path: Path):
         store = SQLiteVecDocumentStore(db_path=tmp_path / "x.db", embedding_dim=384, distance_metric="l2")
         assert store.embedding_dim == 384
         assert store.distance_metric == "l2"
+        store.close()
 
-    @pytest.mark.parametrize("bad_metric", ["cosin", "L2", "", "euclidean"])
+    @pytest.mark.parametrize("bad_metric", ["cosin", "L2", "", "euclidean", "dot"])
     def test_invalid_distance_metric_raises(self, tmp_path: Path, bad_metric: str):
         with pytest.raises(ValueError, match="distance_metric must be one of"):
             SQLiteVecDocumentStore(db_path=tmp_path / "x.db", distance_metric=bad_metric)
@@ -41,9 +47,23 @@ class TestInit:
         with pytest.raises(ValueError, match="embedding_dim must be a positive integer"):
             SQLiteVecDocumentStore(db_path=tmp_path / "x.db", embedding_dim=bad_dim)
 
+    def test_old_sqlite_is_rejected(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 37, 2))
+        with pytest.raises(RuntimeError, match=r"needs SQLite 3\.38\.0 or newer.*uses SQLite 3\.37\.2"):
+            SQLiteVecDocumentStore(db_path=tmp_path / "x.db")
+        assert not (tmp_path / "x.db").exists()
+
+    def test_python_without_extension_loading_is_rejected(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        # e.g. the python.org installer for macOS, whose sqlite3.Connection lacks enable_load_extension
+        limited_sqlite3 = types.SimpleNamespace(sqlite_version_info=sqlite3.sqlite_version_info, Connection=object)
+        monkeypatch.setattr(ds_module, "sqlite3", limited_sqlite3)
+        with pytest.raises(RuntimeError, match="cannot load SQLite extensions"):
+            SQLiteVecDocumentStore(db_path=tmp_path / "x.db")
+        assert not (tmp_path / "x.db").exists()
+
     def test_path_accepts_str_and_pathlib(self, tmp_path: Path):
-        SQLiteVecDocumentStore(db_path=str(tmp_path / "a.db"))
-        SQLiteVecDocumentStore(db_path=tmp_path / "b.db")
+        SQLiteVecDocumentStore(db_path=str(tmp_path / "a.db")).close()
+        SQLiteVecDocumentStore(db_path=tmp_path / "b.db").close()
 
 
 class TestSchemaCompat:
@@ -55,12 +75,29 @@ class TestSchemaCompat:
 
         s2 = SQLiteVecDocumentStore(db_path=db, embedding_dim=4)
         assert s2.count_documents() == 1
+        s2.close()
 
     def test_reopen_with_different_dim_raises(self, tmp_path: Path):
         db = tmp_path / "x.db"
         SQLiteVecDocumentStore(db_path=db, embedding_dim=4).close()
         with pytest.raises(ValueError, match=r"embedding_dim=4.*embedding_dim=8"):
             SQLiteVecDocumentStore(db_path=db, embedding_dim=8)
+
+    def test_failed_open_closes_the_connection(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        db = tmp_path / "x.db"
+        SQLiteVecDocumentStore(db_path=db, embedding_dim=4).close()
+        opened: list[sqlite3.Connection] = []
+        real_connect = sqlite3.connect
+
+        def recording_connect(*args, **kwargs):
+            opened.append(real_connect(*args, **kwargs))
+            return opened[-1]
+
+        monkeypatch.setattr(sqlite3, "connect", recording_connect)
+        with pytest.raises(ValueError, match="embedding_dim"):
+            SQLiteVecDocumentStore(db_path=db, embedding_dim=8)
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            opened[0].execute("SELECT 1")
 
     def test_reopen_with_different_metric_raises(self, tmp_path: Path):
         db = tmp_path / "x.db"
@@ -85,6 +122,7 @@ class TestSchemaCompat:
 
         store = SQLiteVecDocumentStore(db_path=db, embedding_dim=4, distance_metric="l2")
         assert store.count_documents() == 0
+        store.close()
 
     def test_reopen_supports_queries(self, tmp_path: Path):
         db = tmp_path / "x.db"
@@ -96,6 +134,7 @@ class TestSchemaCompat:
         result = s2._query_by_embedding([1.0, 0.0, 0.0, 0.0], top_k=1)
         assert [d.id for d in result] == ["a"]
         assert [d.id for d in s2.filter_documents()] == ["a"]
+        s2.close()
 
     def test_double_close_is_noop(self, document_store: SQLiteVecDocumentStore):
         document_store.close()
@@ -151,6 +190,20 @@ class TestWriteDocuments:
     def test_list_of_non_documents_raises(self, document_store: SQLiteVecDocumentStore):
         with pytest.raises(ValueError, match="must be a list of Document"):
             document_store.write_documents(["not a doc"])  # type: ignore[list-item]
+
+    @pytest.mark.parametrize(
+        "dropped",
+        [{"blob": ByteStream(b"data")}, {"sparse_embedding": SparseEmbedding(indices=[0], values=[1.0])}],
+        ids=["blob", "sparse_embedding"],
+    )
+    def test_warns_when_blob_or_sparse_embedding_is_dropped(
+        self, document_store: SQLiteVecDocumentStore, caplog: pytest.LogCaptureFixture, dropped: dict
+    ):
+        with caplog.at_level(logging.WARNING):
+            document_store.write_documents([_doc("plain")])
+            assert "does not store these fields" not in caplog.text
+            document_store.write_documents([Document(id="a", content="x", **dropped)])
+            assert "does not store these fields" in caplog.text
 
     def test_none_policy_raises_on_duplicate(self, document_store: SQLiteVecDocumentStore):
         document_store.write_documents([_doc("a")], policy=DuplicatePolicy.NONE)
@@ -232,7 +285,7 @@ class TestReturnEmbedding:
     EMBEDDING = (0.5, 0.25, -0.5, 1.0)  # exactly representable in float32
 
     @pytest.fixture
-    def store(self, tmp_path: Path) -> SQLiteVecDocumentStore:
+    def store(self, tmp_path: Path) -> Iterator[SQLiteVecDocumentStore]:
         store = SQLiteVecDocumentStore(db_path=tmp_path / "r.db", embedding_dim=4, return_embedding=True)
         store.write_documents(
             [
@@ -240,7 +293,8 @@ class TestReturnEmbedding:
                 Document(id="none", content="x", meta={"k": 2}),
             ]
         )
-        return store
+        yield store
+        store.close()
 
     def test_off_by_default(self, document_store: SQLiteVecDocumentStore):
         document_store.write_documents([_doc("a")])
@@ -282,12 +336,16 @@ class TestReturnEmbedding:
     def test_serialization_round_trip(self, store: SQLiteVecDocumentStore):
         data = store.to_dict()
         assert data["init_parameters"]["return_embedding"] is True
-        assert SQLiteVecDocumentStore.from_dict(data).return_embedding is True
+        restored = SQLiteVecDocumentStore.from_dict(data)
+        assert restored.return_embedding is True
+        restored.close()
 
     def test_from_dict_without_key_defaults_to_false(self, store: SQLiteVecDocumentStore):
         data = store.to_dict()
         del data["init_parameters"]["return_embedding"]
-        assert SQLiteVecDocumentStore.from_dict(data).return_embedding is False
+        restored = SQLiteVecDocumentStore.from_dict(data)
+        assert restored.return_embedding is False
+        restored.close()
 
 
 class TestDeleteDocuments:
@@ -343,9 +401,30 @@ class TestQueryByEmbedding:
         result = document_store._query_by_embedding([1.0, 0.0, 0.0, 0.0], top_k=3)
         assert [d.id for d in result] == ["near", "mid", "far"]
         assert all(d.score is not None for d in result)
-        # cosine distance is non-decreasing as we go down the list
+        # closest first, so scores are non-increasing as we go down the list
         scores = [d.score for d in result]
-        assert scores == sorted(scores)
+        assert scores == sorted(scores, reverse=True)
+
+    @pytest.mark.parametrize(
+        ("metric", "expected_scores"),
+        [
+            ("cosine", [1.0, 0.0]),  # cosine similarity
+            ("l2", [1.0, 1 / (1 + 2**0.5)]),  # 1 / (1 + distance)
+            ("l1", [1.0, 1 / 3]),
+        ],
+    )
+    def test_score_is_higher_for_closer_documents(self, tmp_path: Path, metric: str, expected_scores: list[float]):
+        store = SQLiteVecDocumentStore(db_path=tmp_path / "m.db", embedding_dim=4, distance_metric=metric)
+        store.write_documents(
+            [
+                _doc("near", embedding=[1.0, 0.0, 0.0, 0.0]),
+                _doc("far", embedding=[0.0, 1.0, 0.0, 0.0]),
+            ]
+        )
+        result = store._query_by_embedding([1.0, 0.0, 0.0, 0.0], top_k=2)
+        assert [d.id for d in result] == ["near", "far"]
+        assert [d.score for d in result] == pytest.approx(expected_scores)
+        store.close()
 
     def test_top_k_cap(self, document_store: SQLiteVecDocumentStore):
         document_store.write_documents([_doc(f"d{i}", embedding=[float(i % 2), float(i), 0.0, 0.0]) for i in range(5)])
@@ -371,6 +450,18 @@ class TestQueryByEmbedding:
         assert len(result) == 1
         assert result[0].score is None
 
+    def test_undefined_distance_sorts_last(self, document_store: SQLiteVecDocumentStore):
+        document_store.write_documents(
+            [
+                _doc("zero", embedding=[0.0, 0.0, 0.0, 0.0]),
+                _doc("near", embedding=[1.0, 0.0, 0.0, 0.0]),
+                _doc("far", embedding=[0.0, 1.0, 0.0, 0.0]),
+            ]
+        )
+        result = document_store._query_by_embedding([1.0, 0.0, 0.0, 0.0], top_k=3)
+        assert [d.id for d in result] == ["near", "far", "zero"]
+        assert result[-1].score is None
+
 
 class TestSerialization:
     def test_to_dict_uses_upstream_qualified_path(self, tmp_path: Path):
@@ -380,6 +471,7 @@ class TestSerialization:
         assert d["init_parameters"]["db_path"] == str(tmp_path / "x.db")
         assert d["init_parameters"]["embedding_dim"] == 384
         assert d["init_parameters"]["distance_metric"] == "l2"
+        store.close()
 
     def test_round_trip_preserves_state(self, document_store: SQLiteVecDocumentStore):
         document_store.write_documents([_doc("a"), _doc("b")])
@@ -390,3 +482,4 @@ class TestSerialization:
         assert restored.count_documents() == 2
         assert restored.embedding_dim == document_store.embedding_dim
         assert restored.distance_metric == document_store.distance_metric
+        restored.close()

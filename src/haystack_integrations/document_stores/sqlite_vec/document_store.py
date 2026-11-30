@@ -406,7 +406,9 @@ class SQLiteVecDocumentStore(DocumentStore):
             predicate, filter_params = _convert_filters_to_sqlite(filters)
             sql += f" AND v.rowid IN (SELECT id FROM documents WHERE {predicate})"  # noqa: S608
             params.extend(filter_params)
-        sql += " ORDER BY v.distance"
+        # NULLS LAST: a document whose distance is undefined must not sort
+        # ahead of the real nearest neighbours.
+        sql += " ORDER BY v.distance NULLS LAST"
 
         logger.debug("SQL query: {query}\nParameters: {parameters}", query=sql, parameters=params)
         with self._lock:

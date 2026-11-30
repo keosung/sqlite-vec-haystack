@@ -407,6 +407,18 @@ class TestQueryByEmbedding:
         assert len(result) == 1
         assert result[0].score is None
 
+    def test_undefined_distance_sorts_last(self, document_store: SQLiteVecDocumentStore):
+        document_store.write_documents(
+            [
+                _doc("zero", embedding=[0.0, 0.0, 0.0, 0.0]),
+                _doc("near", embedding=[1.0, 0.0, 0.0, 0.0]),
+                _doc("far", embedding=[0.0, 1.0, 0.0, 0.0]),
+            ]
+        )
+        result = document_store._query_by_embedding([1.0, 0.0, 0.0, 0.0], top_k=3)
+        assert [d.id for d in result] == ["near", "far", "zero"]
+        assert result[-1].score is None
+
 
 class TestSerialization:
     def test_to_dict_uses_upstream_qualified_path(self, tmp_path: Path):

@@ -190,15 +190,17 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history.
 git clone https://github.com/keosung/sqlite-vec-haystack.git
 cd sqlite-vec-haystack
 pip install -e .
-pip install pytest pytest-asyncio ruff
+pip install pytest pytest-asyncio ruff mypy
 
-pytest                      # run the test suite
-ruff check src tests        # lint
-ruff format --check src tests
+pytest                              # run the test suite
+ruff check src tests scripts        # lint
+ruff format --check src tests scripts
+mypy -p haystack_integrations.components.retrievers.sqlite_vec -p haystack_integrations.document_stores.sqlite_vec
 ```
 
 [Hatch](https://hatch.pypa.io/) users can run the same things via the
-configured environments: `hatch run test:all`, `hatch run fmt-check`.
+configured environments: `hatch run test:all`, `hatch run test:types`,
+`hatch run fmt-check`.
 
 Bug reports and pull requests are welcome. If you are proposing a behaviour
 change, please include a test that demonstrates it.

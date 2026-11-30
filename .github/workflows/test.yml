@@ -13,24 +13,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install ruff
-        run: pip install ruff
+      - name: Install
+        run: pip install -e . ruff mypy
       - name: Lint
         run: |
           ruff check src tests scripts
           ruff format --check src tests scripts
+      - name: Type check
+        run: mypy -p haystack_integrations.components.retrievers.sqlite_vec -p haystack_integrations.document_stores.sqlite_vec
 
   test:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         haystack-version: ["3.*"]
         include:
           # the Haystack 2.x line is also supported — keep one job covering it
           - python-version: "3.12"
             haystack-version: "2.*"
+          # the lowest versions declared in pyproject.toml
+          - python-version: "3.10"
+            haystack-version: "2.27.0"
+            sqlite-vec-version: "0.1.7"
     name: Python ${{ matrix.python-version }} / haystack-ai ${{ matrix.haystack-version }}
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +49,9 @@ jobs:
           pip install -e .
           pip install "haystack-ai==${{ matrix.haystack-version }}"
           pip install pytest pytest-asyncio
+      - name: Pin sqlite-vec
+        if: matrix.sqlite-vec-version
+        run: pip install "sqlite-vec==${{ matrix.sqlite-vec-version }}"
       - name: Test
         run: pytest -q
       - name: Run examples

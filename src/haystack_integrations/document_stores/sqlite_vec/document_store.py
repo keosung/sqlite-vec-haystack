@@ -453,9 +453,15 @@ class SQLiteVecDocumentStore(DocumentStore):
     # loop's critical path.
 
     async def count_documents_async(self) -> int:
+        """Asynchronously returns the number of documents stored."""
         return await asyncio.to_thread(self.count_documents)
 
     async def filter_documents_async(self, filters: dict[str, Any] | None = None) -> list[Document]:
+        """
+        Asynchronously returns the documents that match the given Haystack filters.
+
+        Takes and returns the same as ``filter_documents``.
+        """
         return await asyncio.to_thread(self.filter_documents, filters)
 
     async def write_documents_async(
@@ -463,9 +469,19 @@ class SQLiteVecDocumentStore(DocumentStore):
         documents: list[Document],
         policy: DuplicatePolicy = DuplicatePolicy.NONE,
     ) -> int:
+        """
+        Asynchronously writes documents and their embeddings to the store.
+
+        Takes, returns and raises the same as ``write_documents``.
+        """
         return await asyncio.to_thread(self.write_documents, documents, policy)
 
     async def delete_documents_async(self, document_ids: list[str]) -> None:
+        """
+        Asynchronously deletes documents (and their vectors) by Haystack document id.
+
+        Takes the same as ``delete_documents``.
+        """
         await asyncio.to_thread(self.delete_documents, document_ids)
 
     async def _query_by_embedding_async(

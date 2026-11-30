@@ -143,7 +143,7 @@ The `.db` is portable across little-endian platforms, which covers x86-64, ARM64
 Runnable scripts in `examples/`:
 
 - `quickstart.py` — write / retrieve / filter with synthetic embeddings (no model download)
-- `async_pipeline.py` — `AsyncPipeline` + concurrent writes via `asyncio.gather`
+- `async_pipeline.py` — async pipeline runs + concurrent writes via `asyncio.gather`
 - `embedding_retrieval.py` — full RAG with `sentence-transformers/all-MiniLM-L6-v2`
 
 ## Status

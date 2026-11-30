@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "sqlite-vec-haystack"
 version = "0.1.0"
-description = "Haystack 2.x DocumentStore + Retriever backed by sqlite-vec — embedded vector search in a single SQLite file, cross-platform."
+description = "Haystack DocumentStore and Retriever backed by sqlite-vec: embedded vector search in a single SQLite file, cross-platform."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -85,6 +85,8 @@ select = [
   "ARG",
   "B",
   "C",
+  "D102",
+  "D103",
   "D205",
   "D209",
   "D213",

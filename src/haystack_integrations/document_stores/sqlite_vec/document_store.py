@@ -130,7 +130,12 @@ class SQLiteVecDocumentStore(DocumentStore):
         # from ``asyncio.to_thread`` worker threads by the ``*_async`` methods.
         # RLock so locked methods can call each other.
         self._lock = threading.RLock()
-        self._ensure_schema()
+        try:
+            self._ensure_schema()
+        except Exception:
+            # A failed constructor must not leave the connection open.
+            self.close()
+            raise
 
     # -- connection management ---------------------------------------------
 

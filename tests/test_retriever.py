@@ -159,6 +159,7 @@ class TestSerialization:
         assert restored.document_store.embedding_dim == 4
         assert restored.document_store.distance_metric == "l2"
         assert restored.document_store.count_documents() == 1
+        restored.document_store.close()
 
     def test_from_dict_without_filter_policy_defaults_to_replace(self, tmp_path: Path):
         # Pipelines serialized before filter_policy existed must still load.
@@ -170,3 +171,4 @@ class TestSerialization:
 
         restored = SQLiteVecEmbeddingRetriever.from_dict(d)
         assert restored.filter_policy == FilterPolicy.REPLACE
+        restored.document_store.close()

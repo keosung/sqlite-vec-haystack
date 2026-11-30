@@ -4,6 +4,7 @@
 
 import logging
 import sqlite3
+import types
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -49,6 +50,14 @@ class TestInit:
     def test_old_sqlite_is_rejected(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 37, 2))
         with pytest.raises(RuntimeError, match=r"needs SQLite 3\.38\.0 or newer.*uses SQLite 3\.37\.2"):
+            SQLiteVecDocumentStore(db_path=tmp_path / "x.db")
+        assert not (tmp_path / "x.db").exists()
+
+    def test_python_without_extension_loading_is_rejected(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        # e.g. the python.org installer for macOS, whose sqlite3.Connection lacks enable_load_extension
+        limited_sqlite3 = types.SimpleNamespace(sqlite_version_info=sqlite3.sqlite_version_info, Connection=object)
+        monkeypatch.setattr(ds_module, "sqlite3", limited_sqlite3)
+        with pytest.raises(RuntimeError, match="cannot load SQLite extensions"):
             SQLiteVecDocumentStore(db_path=tmp_path / "x.db")
         assert not (tmp_path / "x.db").exists()
 

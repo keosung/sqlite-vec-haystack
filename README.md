@@ -21,7 +21,7 @@ pip install git+https://github.com/keosung/sqlite-vec-haystack.git
 
 This pulls in `haystack-ai>=2.27.0` and `sqlite-vec>=0.1.7` automatically. Both the Haystack 2.x (≥2.27) and 3.x release lines are supported; CI tests against both.
 
-Requirements: SQLite 3.35 or newer (check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`) and a Python build that can load SQLite extensions. sqlite-vec itself recommends SQLite 3.41 or newer, because some of its queries only work correctly from that version. Some Python builds cannot load extensions, notably the one bundled with macOS; the [sqlite-vec Python guide](https://alexgarcia.xyz/sqlite-vec/python.html) covers both points.
+Requirements: SQLite 3.38 or newer (check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`) and a Python build that can load SQLite extensions. Older SQLite versions cannot pre-filter a vector search, so the store refuses to start on them. Some Python builds cannot load extensions, notably the one bundled with macOS; the [sqlite-vec Python guide](https://alexgarcia.xyz/sqlite-vec/python.html) lists the alternatives.
 
 ## At a glance
 

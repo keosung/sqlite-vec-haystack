@@ -43,6 +43,12 @@ class TestInit:
         with pytest.raises(ValueError, match="embedding_dim must be a positive integer"):
             SQLiteVecDocumentStore(db_path=tmp_path / "x.db", embedding_dim=bad_dim)
 
+    def test_old_sqlite_is_rejected(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 37, 2))
+        with pytest.raises(RuntimeError, match=r"needs SQLite 3\.38\.0 or newer.*uses SQLite 3\.37\.2"):
+            SQLiteVecDocumentStore(db_path=tmp_path / "x.db")
+        assert not (tmp_path / "x.db").exists()
+
     def test_path_accepts_str_and_pathlib(self, tmp_path: Path):
         SQLiteVecDocumentStore(db_path=str(tmp_path / "a.db"))
         SQLiteVecDocumentStore(db_path=tmp_path / "b.db")

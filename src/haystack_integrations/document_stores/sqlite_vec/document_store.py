@@ -50,6 +50,10 @@ logger = logging.getLogger(__name__)
 
 VALID_DISTANCE_METRICS = ("cosine", "l2", "l1")
 
+# vec0 can only pre-filter a KNN query by rowid from SQLite 3.38 on. On older
+# versions a filtered search would silently return fewer than top_k documents.
+_MIN_SQLITE_VERSION = (3, 38, 0)
+
 # SQLite caps the number of bound parameters per statement
 # (SQLITE_MAX_VARIABLE_NUMBER — 999 in older builds). Id lists are chunked
 # to stay under the cap so bulk deletes work regardless of the build.
@@ -95,6 +99,7 @@ class SQLiteVecDocumentStore(DocumentStore):
     :param return_embedding: whether ``filter_documents`` and retrieval include
         each document's embedding. Off by default because reading vectors back
         makes large result sets noticeably slower.
+    :raises RuntimeError: if this Python's SQLite is older than 3.38.
     """
 
     def __init__(
@@ -105,6 +110,10 @@ class SQLiteVecDocumentStore(DocumentStore):
         *,
         return_embedding: bool = False,
     ) -> None:
+        if sqlite3.sqlite_version_info < _MIN_SQLITE_VERSION:
+            found, needed = (".".join(map(str, v)) for v in (sqlite3.sqlite_version_info, _MIN_SQLITE_VERSION))
+            msg = f"SQLiteVecDocumentStore needs SQLite {needed} or newer, but this Python uses SQLite {found}."
+            raise RuntimeError(msg)
         if distance_metric not in VALID_DISTANCE_METRICS:
             msg = f"distance_metric must be one of {VALID_DISTANCE_METRICS}, got {distance_metric!r}"
             raise ValueError(msg)

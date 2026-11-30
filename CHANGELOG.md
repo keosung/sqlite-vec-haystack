@@ -43,6 +43,6 @@ First public release.
 - Examples in `examples/`: `quickstart.py`, `async_pipeline.py`,
   `embedding_retrieval.py`.
 - Benchmark in `scripts/bench_lock_overhead.py`.
-- Test suite (225 tests) covering init validation, schema compatibility,
+- Test suite (226 tests) covering init validation, schema compatibility,
   CRUD, retrieval, filtering, filter policies, async, concurrency, and
   serialization, including Haystack's shared `DocumentStore` contract tests.

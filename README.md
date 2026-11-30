@@ -13,11 +13,15 @@ Most Haystack document stores are backed by a server process. This one is a sing
 
 ## Installation
 
+The package is not on PyPI yet. Until the first release, install it from GitHub:
+
 ```bash
-pip install sqlite-vec-haystack
+pip install git+https://github.com/keosung/sqlite-vec-haystack.git
 ```
 
 This pulls in `haystack-ai>=2.27.0` and `sqlite-vec>=0.1.7` automatically. Both the Haystack 2.x (≥2.27) and 3.x release lines are supported; CI tests against both.
+
+Requirements: SQLite 3.35 or newer (check with `python -c "import sqlite3; print(sqlite3.sqlite_version)"`) and a Python build that can load SQLite extensions. sqlite-vec itself recommends SQLite 3.41 or newer, because some of its queries only work correctly from that version. Some Python builds cannot load extensions, notably the one bundled with macOS; the [sqlite-vec Python guide](https://alexgarcia.xyz/sqlite-vec/python.html) covers both points.
 
 ## At a glance
 
@@ -130,7 +134,9 @@ python examples/embedding_retrieval.py
 adb push corpus.db /sdcard/
 ```
 
-The `.db` is fully portable across platforms — endianness, alignment and the on-disk format are all owned by SQLite.
+Call `store.close()` before copying the file. While the store is open, recent writes can live only in the `corpus.db-wal` sidecar file, so a copy of `corpus.db` alone may be missing documents.
+
+The `.db` is portable across little-endian platforms, which covers x86-64, ARM64 and WASM: SQLite owns the on-disk format, and the vectors inside are stored as native-endian float32. The file stays in WAL journal mode after closing. A plain SQLite reader on the device can open it from read-only storage only with `immutable=1`, or if `PRAGMA journal_mode=DELETE` was run on it as the last step before shipping. `SQLiteVecDocumentStore` itself always needs a writable location.
 
 ## Examples
 
@@ -162,6 +168,8 @@ See [CHANGELOG.md](CHANGELOG.md) for the release history.
   cost grows linearly with the number of documents. Results are exact, and
   corpora in the tens of thousands of documents stay comfortably fast; this is
   not the right backend for millions of documents.
+- **`top_k` cannot exceed 4096.** sqlite-vec caps `k` in a KNN query and
+  raises an error above that.
 - **`Document.blob` and `Document.sparse_embedding` are not stored.** Only
   `id`, `content`, `meta`, and the dense `embedding` are persisted.
 - **Embeddings are not returned by default.** Reading vectors back makes large

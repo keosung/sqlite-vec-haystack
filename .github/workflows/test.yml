@@ -23,21 +23,34 @@ jobs:
         run: mypy -p haystack_integrations.components.retrievers.sqlite_vec -p haystack_integrations.document_stores.sqlite_vec
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         haystack-version: ["3.*"]
         include:
           # the Haystack 2.x line is also supported — keep one job covering it
-          - python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.12"
             haystack-version: "2.*"
           # the lowest versions declared in pyproject.toml
-          - python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.10"
             haystack-version: "2.27.0"
             sqlite-vec-version: "0.1.7"
-    name: Python ${{ matrix.python-version }} / haystack-ai ${{ matrix.haystack-version }}
+          # the other platforms the sqlite-vec wheels cover
+          - os: macos-latest
+            python-version: "3.13"
+            haystack-version: "3.*"
+          - os: windows-latest
+            python-version: "3.13"
+            haystack-version: "3.*"
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }} / haystack-ai ${{ matrix.haystack-version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,9 +65,25 @@ jobs:
       - name: Pin sqlite-vec
         if: matrix.sqlite-vec-version
         run: pip install "sqlite-vec==${{ matrix.sqlite-vec-version }}"
+      - name: Show SQLite version
+        run: python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
       - name: Test
         run: pytest -q
       - name: Run examples
         run: |
           python examples/quickstart.py
           python examples/async_pipeline.py
+
+  old-sqlite:
+    # Debian 12 ships SQLite 3.40, close to the oldest version the store accepts (3.38).
+    name: Debian 12 / SQLite 3.40
+    runs-on: ubuntu-latest
+    container: python:3.12-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: pip install -e . pytest pytest-asyncio
+      - name: Show SQLite version
+        run: python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
+      - name: Test
+        run: pytest -q

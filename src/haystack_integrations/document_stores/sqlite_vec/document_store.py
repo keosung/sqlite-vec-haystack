@@ -270,6 +270,11 @@ class SQLiteVecDocumentStore(DocumentStore):
         if not all(isinstance(d, Document) for d in documents):
             msg = "documents must be a list of Document instances"
             raise ValueError(msg)
+        if any(d.blob is not None or d.sparse_embedding is not None for d in documents):
+            logger.warning(
+                "Some documents have `blob` or `sparse_embedding` set. "
+                "SQLiteVecDocumentStore does not store these fields."
+            )
         packed_embeddings: list[bytes | None] = []
         for doc in documents:
             if doc.embedding is None:

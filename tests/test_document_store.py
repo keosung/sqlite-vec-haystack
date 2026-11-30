@@ -2,12 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import logging
 import sqlite3
 from pathlib import Path
 
 import pytest
 import sqlite_vec
 from haystack import Document
+from haystack.dataclasses import ByteStream, SparseEmbedding
 from haystack.document_stores.errors import DuplicateDocumentError
 from haystack.document_stores.types import DuplicatePolicy
 
@@ -151,6 +153,20 @@ class TestWriteDocuments:
     def test_list_of_non_documents_raises(self, document_store: SQLiteVecDocumentStore):
         with pytest.raises(ValueError, match="must be a list of Document"):
             document_store.write_documents(["not a doc"])  # type: ignore[list-item]
+
+    @pytest.mark.parametrize(
+        "dropped",
+        [{"blob": ByteStream(b"data")}, {"sparse_embedding": SparseEmbedding(indices=[0], values=[1.0])}],
+        ids=["blob", "sparse_embedding"],
+    )
+    def test_warns_when_blob_or_sparse_embedding_is_dropped(
+        self, document_store: SQLiteVecDocumentStore, caplog: pytest.LogCaptureFixture, dropped: dict
+    ):
+        with caplog.at_level(logging.WARNING):
+            document_store.write_documents([_doc("plain")])
+            assert "does not store these fields" not in caplog.text
+            document_store.write_documents([Document(id="a", content="x", **dropped)])
+            assert "does not store these fields" in caplog.text
 
     def test_none_policy_raises_on_duplicate(self, document_store: SQLiteVecDocumentStore):
         document_store.write_documents([_doc("a")], policy=DuplicatePolicy.NONE)

@@ -17,6 +17,8 @@ First public release.
 - `SQLiteVecEmbeddingRetriever` Haystack `@component` for KNN retrieval,
   with optional default and per-call metadata filters and a
   `filter_policy` (`replace` / `merge`) matching other Haystack retrievers.
+- `cosine`, `l2`, and `l1` distance metrics. `Document.score` is higher for
+  closer documents: cosine similarity for `cosine`, `1 / (1 + distance)` otherwise.
 - Metadata filtering through the standard Haystack filter DSL.
   Supported comparison operators: `==`, `!=`, `>`, `>=`, `<`, `<=`,
   `in`, `not in`. Logical operators: `AND`, `OR`, `NOT`.
@@ -41,6 +43,6 @@ First public release.
 - Examples in `examples/`: `quickstart.py`, `async_pipeline.py`,
   `embedding_retrieval.py`.
 - Benchmark in `scripts/bench_lock_overhead.py`.
-- Test suite (217 tests) covering init validation, schema compatibility,
+- Test suite (222 tests) covering init validation, schema compatibility,
   CRUD, retrieval, filtering, filter policies, async, concurrency, and
   serialization, including Haystack's shared `DocumentStore` contract tests.

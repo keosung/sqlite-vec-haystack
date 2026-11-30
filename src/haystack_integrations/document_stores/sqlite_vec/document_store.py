@@ -48,7 +48,7 @@ from .filters import _convert_filters_to_sqlite, _validate_filters
 
 logger = logging.getLogger(__name__)
 
-VALID_DISTANCE_METRICS = ("cosine", "l2", "dot")
+VALID_DISTANCE_METRICS = ("cosine", "l2", "l1")
 
 # SQLite caps the number of bound parameters per statement
 # (SQLITE_MAX_VARIABLE_NUMBER — 999 in older builds). Id lists are chunked
@@ -91,7 +91,7 @@ class SQLiteVecDocumentStore(DocumentStore):
     :param db_path: path to .db file (created if missing).
     :param embedding_dim: dimensionality of stored embeddings; must match the
         embedder used both at indexing time and query time.
-    :param distance_metric: 'cosine' (default), 'l2', or 'dot' — passed to vec0.
+    :param distance_metric: 'cosine' (default), 'l2', or 'l1' — passed to vec0.
     :param return_embedding: whether ``filter_documents`` and retrieval include
         each document's embedding. Off by default because reading vectors back
         makes large result sets noticeably slower.
@@ -156,8 +156,6 @@ class SQLiteVecDocumentStore(DocumentStore):
                 content   TEXT,
                 meta_json TEXT
             );
-            CREATE INDEX IF NOT EXISTS idx_documents_doc_id
-                ON documents(doc_id);
             """
         )
 
@@ -411,9 +409,19 @@ class SQLiteVecDocumentStore(DocumentStore):
         out: list[Document] = []
         for doc_id, content, meta_json, embedding, distance in rows:
             doc = _row_to_document(doc_id, content, meta_json, embedding)
+            # Haystack scores are higher for closer documents, so the distance
+            # is converted: cosine distance to cosine similarity, and l2 / l1 to
+            # 1 / (1 + distance). The latter stays positive, so components that
+            # add scores up (DocumentJoiner in merge mode) never penalise a match.
             # sqlite-vec reports NULL distance when the metric is undefined
             # for the pair (e.g. cosine with a zero vector).
-            score = float(distance) if distance is not None else None
+            score: float | None
+            if distance is None:
+                score = None
+            elif self.distance_metric == "cosine":
+                score = 1.0 - float(distance)
+            else:
+                score = 1.0 / (1.0 + float(distance))
             out.append(dataclasses.replace(doc, score=score))
         return out
 

@@ -17,7 +17,7 @@ Most Haystack document stores are backed by a server process. This one is a sing
 pip install sqlite-vec-haystack
 ```
 
-This pulls in `haystack-ai>=2.27.0` and `sqlite-vec>=0.1.6` automatically. Both the Haystack 2.x (≥2.27) and 3.x release lines are supported; CI tests against both.
+This pulls in `haystack-ai>=2.27.0` and `sqlite-vec>=0.1.7` automatically. Both the Haystack 2.x (≥2.27) and 3.x release lines are supported; CI tests against both.
 
 ## At a glance
 
@@ -36,7 +36,7 @@ from haystack_integrations.document_stores.sqlite_vec import SQLiteVecDocumentSt
 store = SQLiteVecDocumentStore(
     db_path="corpus.db",
     embedding_dim=384,
-    distance_metric="cosine",  # "cosine" | "l2" | "dot"
+    distance_metric="cosine",  # "cosine" | "l2" | "l1"
 )
 
 # 2. Index documents (embedding is produced upstream by any Haystack embedder)
@@ -60,7 +60,7 @@ print(result["retriever"]["documents"][0].content)
 
 The snippet uses the sentence-transformers embedders, which on Haystack 3.x live in the separate [`sentence-transformers-haystack`](https://pypi.org/project/sentence-transformers-haystack/) package; on Haystack 2.x they are bundled — import them from `haystack.components.embedders` instead. Any Haystack embedder works.
 
-Retrieved documents carry the raw distance reported by sqlite-vec in `Document.score`, ordered ascending: **lower score means closer**. For `cosine`, `0.0` is an identical direction. The score is `None` when the metric is undefined for a pair (for example cosine against a zero vector).
+Retrieved documents are ordered closest first, and `Document.score` follows the Haystack convention: **higher score means closer**. For `cosine` the score is the cosine similarity (`1.0` is an identical direction); for `l2` and `l1` it is `1 / (1 + distance)`, so `1.0` is an exact match. The score is `None` when the metric is undefined for a pair (for example cosine against a zero vector).
 
 ## Metadata filtering
 
@@ -150,7 +150,7 @@ Runnable scripts in `examples/`:
 | Metadata filtering on KNN queries | ✅ |
 | Async API + thread-safe concurrent access | ✅ |
 | `to_dict` / `from_dict` for pipeline serialization | ✅ |
-| `cosine` / `l2` / `dot` distance metrics | ✅ |
+| `cosine` / `l2` / `l1` distance metrics | ✅ |
 
 See [CHANGELOG.md](CHANGELOG.md) for the release history.
 

@@ -31,7 +31,7 @@ class TestInit:
         assert store.embedding_dim == 384
         assert store.distance_metric == "l2"
 
-    @pytest.mark.parametrize("bad_metric", ["cosin", "L2", "", "euclidean"])
+    @pytest.mark.parametrize("bad_metric", ["cosin", "L2", "", "euclidean", "dot"])
     def test_invalid_distance_metric_raises(self, tmp_path: Path, bad_metric: str):
         with pytest.raises(ValueError, match="distance_metric must be one of"):
             SQLiteVecDocumentStore(db_path=tmp_path / "x.db", distance_metric=bad_metric)
@@ -343,9 +343,29 @@ class TestQueryByEmbedding:
         result = document_store._query_by_embedding([1.0, 0.0, 0.0, 0.0], top_k=3)
         assert [d.id for d in result] == ["near", "mid", "far"]
         assert all(d.score is not None for d in result)
-        # cosine distance is non-decreasing as we go down the list
+        # closest first, so scores are non-increasing as we go down the list
         scores = [d.score for d in result]
-        assert scores == sorted(scores)
+        assert scores == sorted(scores, reverse=True)
+
+    @pytest.mark.parametrize(
+        ("metric", "expected_scores"),
+        [
+            ("cosine", [1.0, 0.0]),  # cosine similarity
+            ("l2", [1.0, 1 / (1 + 2**0.5)]),  # 1 / (1 + distance)
+            ("l1", [1.0, 1 / 3]),
+        ],
+    )
+    def test_score_is_higher_for_closer_documents(self, tmp_path: Path, metric: str, expected_scores: list[float]):
+        store = SQLiteVecDocumentStore(db_path=tmp_path / "m.db", embedding_dim=4, distance_metric=metric)
+        store.write_documents(
+            [
+                _doc("near", embedding=[1.0, 0.0, 0.0, 0.0]),
+                _doc("far", embedding=[0.0, 1.0, 0.0, 0.0]),
+            ]
+        )
+        result = store._query_by_embedding([1.0, 0.0, 0.0, 0.0], top_k=2)
+        assert [d.id for d in result] == ["near", "far"]
+        assert [d.score for d in result] == pytest.approx(expected_scores)
 
     def test_top_k_cap(self, document_store: SQLiteVecDocumentStore):
         document_store.write_documents([_doc(f"d{i}", embedding=[float(i % 2), float(i), 0.0, 0.0]) for i in range(5)])

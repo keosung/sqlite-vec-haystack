@@ -20,6 +20,9 @@ class SQLiteVecEmbeddingRetriever:
     """
     Retrieves top-k documents from a SQLiteVecDocumentStore given a query embedding.
 
+    Documents come back closest first, and a higher ``score`` means closer:
+    the cosine similarity for ``cosine``, ``1 / (1 + distance)`` for ``l2`` and ``l1``.
+
     Pluggable in a Haystack pipeline downstream of any text embedder component
     (e.g. `SentenceTransformersTextEmbedder`, `FastembedTextEmbedder`).
     """

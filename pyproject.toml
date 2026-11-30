@@ -30,7 +30,7 @@ classifiers = [
 ]
 dependencies = [
   "haystack-ai>=2.27.0",
-  "sqlite-vec>=0.1.6",
+  "sqlite-vec>=0.1.7",
 ]
 
 [project.urls]

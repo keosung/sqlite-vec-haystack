@@ -4,6 +4,7 @@
 
 import logging
 import sqlite3
+import threading
 import types
 from collections.abc import Iterator
 from pathlib import Path
@@ -139,6 +140,81 @@ class TestSchemaCompat:
     def test_double_close_is_noop(self, document_store: SQLiteVecDocumentStore):
         document_store.close()
         document_store.close()
+
+
+class TestSharedFile:
+    """Several connections on the same database file."""
+
+    def test_opening_does_not_wait_for_a_writer(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(ds_module, "_BUSY_TIMEOUT_SECONDS", 0.2)
+        db = tmp_path / "x.db"
+        store = SQLiteVecDocumentStore(db_path=db, embedding_dim=4)
+        store.write_documents([_doc("d1")])
+        store.close()
+        other = sqlite3.connect(db)
+        other.execute("BEGIN IMMEDIATE")  # another connection is in the middle of a write
+        try:
+            store = SQLiteVecDocumentStore(db_path=db, embedding_dim=4)
+            assert store.count_documents() == 1
+            store.close()
+        finally:
+            other.close()
+
+    def test_waits_for_a_lock_held_by_another_connection(self, tmp_path: Path):
+        db = tmp_path / "x.db"
+        other = sqlite3.connect(db, check_same_thread=False)
+        other.execute("BEGIN IMMEDIATE")  # write lock on a new, still empty file
+        release = threading.Timer(0.2, other.commit)
+        release.start()
+        try:
+            store = SQLiteVecDocumentStore(db_path=db, embedding_dim=4)
+            store.write_documents([_doc("d1")])
+            assert store.count_documents() == 1
+            store.close()
+        finally:
+            release.join()
+            other.close()
+
+    def test_gives_up_after_the_busy_timeout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(ds_module, "_BUSY_TIMEOUT_SECONDS", 0.2)
+        db = tmp_path / "x.db"
+        other = sqlite3.connect(db)
+        other.execute("BEGIN IMMEDIATE")
+        opened: list[sqlite3.Connection] = []
+        real_connect = sqlite3.connect
+
+        def recording_connect(*args, **kwargs):
+            opened.append(real_connect(*args, **kwargs))
+            return opened[-1]
+
+        monkeypatch.setattr(sqlite3, "connect", recording_connect)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+                SQLiteVecDocumentStore(db_path=db, embedding_dim=4)
+        finally:
+            other.close()
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            opened[0].execute("SELECT 1")
+
+    def test_concurrent_first_open(self, tmp_path: Path):
+        failures: list[str] = []
+        for trial in range(30):
+            db = tmp_path / f"x{trial}.db"
+            barrier = threading.Barrier(8)
+
+            def open_store(db: Path = db, barrier: threading.Barrier = barrier) -> None:
+                barrier.wait()
+                try:
+                    SQLiteVecDocumentStore(db_path=db, embedding_dim=4).close()
+                except Exception as e:
+                    failures.append(f"{type(e).__name__}: {e}")
+
+            threads = [threading.Thread(target=open_store) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        assert failures == []
 
 
 class TestCount:

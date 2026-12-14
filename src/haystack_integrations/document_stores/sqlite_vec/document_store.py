@@ -34,7 +34,9 @@ import json
 import re
 import sqlite3
 import struct
+import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +61,10 @@ _MIN_SQLITE_VERSION = (3, 38, 0)
 # to stay under the cap so bulk deletes work regardless of the build.
 _MAX_PARAMS_PER_STATEMENT = 900
 
+# How long a connection waits for another connection's lock before failing.
+# The same as sqlite3.connect's default.
+_BUSY_TIMEOUT_SECONDS = 5.0
+
 _VEC_DIM_PATTERN = re.compile(r"FLOAT\[(\d+)\]", re.IGNORECASE)
 _VEC_METRIC_PATTERN = re.compile(r"distance_metric\s*=\s*(\w+)", re.IGNORECASE)
 
@@ -71,6 +77,35 @@ def _pack(vec: list[float]) -> bytes:
 def _unpack(blob: bytes) -> list[float]:
     """Deserialise a stored sqlite-vec vector back to a list of floats."""
     return list(struct.unpack(f"{len(blob) // struct.calcsize('f')}f", blob))
+
+
+def _is_busy(error: sqlite3.OperationalError) -> bool:
+    if sys.version_info >= (3, 11):
+        return error.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+    # Python 3.10 does not expose the error code. SQLite reports every
+    # SQLITE_BUSY with this message.
+    return str(error) == "database is locked"
+
+
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    """
+    Switch the database to WAL mode, retrying while another connection holds a lock.
+
+    Switching a database that is not in WAL mode yet, such as a new file,
+    upgrades a read lock to a write lock. SQLite does not wait for that upgrade,
+    since waiting could deadlock: it fails at once with SQLITE_BUSY and leaves
+    the retry to the caller. This happens when several processes open the same
+    new file together. A database already in WAL mode is left as it is.
+    """
+    deadline = time.monotonic() + _BUSY_TIMEOUT_SECONDS
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as e:
+            if not _is_busy(e) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
 
 
 def _row_to_document(
@@ -152,12 +187,16 @@ class SQLiteVecDocumentStore(DocumentStore):
             # ``check_same_thread=False`` lets the ``*_async`` methods use this
             # connection from ``asyncio.to_thread`` worker threads. ``self._lock``
             # serializes all access, so the connection never sees concurrent use.
-            conn = sqlite3.connect(self.db_path, check_same_thread=False)
-            conn.enable_load_extension(True)
-            sqlite_vec.load(conn)
-            conn.enable_load_extension(False)
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
+            conn = sqlite3.connect(self.db_path, timeout=_BUSY_TIMEOUT_SECONDS, check_same_thread=False)
+            try:
+                conn.enable_load_extension(True)
+                sqlite_vec.load(conn)
+                conn.enable_load_extension(False)
+                _enable_wal(conn)
+                conn.execute("PRAGMA synchronous=NORMAL")
+            except Exception:
+                conn.close()
+                raise
             self._conn = conn
         return self._conn
 
@@ -180,19 +219,17 @@ class SQLiteVecDocumentStore(DocumentStore):
             );
             """
         )
-
-        existing = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='vec_items'").fetchone()
-
-        if existing is None:
-            conn.execute(
-                f"""
-                CREATE VIRTUAL TABLE vec_items USING vec0(
-                    embedding FLOAT[{self.embedding_dim}] distance_metric={self.distance_metric}
-                )
-                """
+        # IF NOT EXISTS checks and creates in one statement, so connections
+        # opening the same new file together cannot all try to create the table.
+        conn.execute(
+            f"""
+            CREATE VIRTUAL TABLE IF NOT EXISTS vec_items USING vec0(
+                embedding FLOAT[{self.embedding_dim}] distance_metric={self.distance_metric}
             )
-        else:
-            self._validate_existing_vec_table(existing[0] or "")
+            """
+        )
+        existing = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='vec_items'").fetchone()
+        self._validate_existing_vec_table(existing[0] or "")
 
         conn.commit()
 

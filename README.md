@@ -71,9 +71,11 @@ Retrieved documents are ordered closest first, and `Document.score` follows the 
 `SQLiteVecDocumentStore.filter_documents()` and the retriever both accept the standard Haystack filter DSL. Field paths into `meta.*` are translated to `json_extract(meta_json, '$.path')`; values flow through bound parameters so user-supplied field names never reach the SQL string.
 
 ```python
+query_embedding = text_embedder.run(text="What is the capital of Germany?")["embedding"]
+
 # Constrain a vector search to a specific subset
 result = retriever.run(
-    query_embedding=embedding,
+    query_embedding=query_embedding,
     filters={"field": "meta.lang", "operator": "==", "value": "ko"},
 )
 
@@ -91,6 +93,7 @@ filters = {
         },
     ],
 }
+result = retriever.run(query_embedding=query_embedding, filters=filters)
 ```
 
 Supported operators: `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `not in`, plus `AND` / `OR` / `NOT`. The filter is pushed into a `rowid IN (...)` subquery so vec0 only scores matching candidates — selective filters stay fast and `top_k` is always exact.
@@ -134,7 +137,7 @@ python examples/embedding_retrieval.py
 adb push corpus.db /sdcard/
 ```
 
-Call `store.close()` before copying the file. While the store is open, recent writes can live only in the `corpus.db-wal` sidecar file, so a copy of `corpus.db` alone may be missing documents.
+Before copying the file, call `close()` on every store that has it open. While any of them is open, recent writes can live only in the `corpus.db-wal` sidecar file, so a copy of `corpus.db` alone may be missing documents.
 
 The `.db` is portable across little-endian platforms, which covers x86-64, ARM64 and WASM: SQLite owns the on-disk format, and the vectors inside are stored as native-endian float32. The file stays in WAL journal mode after closing. A plain SQLite reader on the device can open it from read-only storage only with `immutable=1`, or if `PRAGMA journal_mode=DELETE` was run on it as the last step before shipping. `SQLiteVecDocumentStore` itself always needs a writable location.
 

@@ -36,6 +36,8 @@ First public release.
   `_query_by_embedding_async`, and `SQLiteVecEmbeddingRetriever.run_async`.
 - Thread-safe shared access via an internal `threading.RLock`; benchmarked
   to have no measurable throughput cost vs. a no-op lock.
+- Several processes can open the same database file at once, including a
+  new file that none of them has created yet.
 - `to_dict` / `from_dict` with fully qualified upstream-style type paths
   so pipelines serialize and reload cleanly.
 - Schema mismatch detection when reopening an existing `.db` with a
@@ -43,6 +45,6 @@ First public release.
 - Examples in `examples/`: `quickstart.py`, `async_pipeline.py`,
   `embedding_retrieval.py`.
 - Benchmark in `scripts/bench_lock_overhead.py`.
-- Test suite (228 tests) covering init validation, schema compatibility,
+- Test suite (232 tests) covering init validation, schema compatibility,
   CRUD, retrieval, filtering, filter policies, async, concurrency, and
   serialization, including Haystack's shared `DocumentStore` contract tests.
